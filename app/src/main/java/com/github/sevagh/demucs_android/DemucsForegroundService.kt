@@ -3,10 +3,8 @@ package com.github.sevagh.demucs_android
 import android.app.*
 import android.content.Intent
 import android.net.Uri
-import android.media.MediaMetadataRetriever
 import android.os.IBinder
 import android.os.PowerManager
-import android.webkit.MimeTypeMap
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -22,10 +20,10 @@ class DemucsAndroidForegroundService : Service() {
         fun cancel() { active?.cancelJob() }
         const val MODEL = "ggml-model-htdemucs-4s-f16.bin"
         val stems = listOf("vocals", "drums", "bass", "other")
-        val types = setOf("wav", "mp3", "flac", "ogg", "opus")
         init { System.loadLibrary("demucs_ndk") }
     }
     @Volatile private var cancelled = false
+    @Volatile private var worker: Thread? = null
     override fun onBind(intent: Intent?): IBinder? = null
     private external fun resetInference()
     private external fun stopInference()
@@ -33,6 +31,7 @@ class DemucsAndroidForegroundService : Service() {
     private fun cancelJob() {
         cancelled = true
         stopInference()
+        worker?.interrupt()
         state = state.copy(message = "Cancelling…")
     }
     @Suppress("UNUSED_PARAMETER")
@@ -55,16 +54,16 @@ class DemucsAndroidForegroundService : Service() {
         resetInference()
         active = this
         state = state.copy(working = true, progress = 0, message = "Preparing file…")
-        Thread {
+        val thread = Thread {
             val wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"StemStudio:split")
             val dir = File(filesDir,"session-" + UUID.randomUUID())
-            val input = File(cacheDir, dir.name + "." + extension(uri,label))
+            val input = File(cacheDir, dir.name + ".audio")
+            val pcm = File(cacheDir, dir.name + ".wav")
             var result = ""
             var saved = false
             try {
                 wake.acquire(30 * 60 * 1000L)
-                check(filesDir.usableSpace > 380L * 1024 * 1024) { "Free at least 380 MB of storage to split a song." }
-                check(input.extension in types) { "Choose an MP3, WAV, FLAC, OGG or Opus audio file." }
+                check(cacheDir.usableSpace > 16L * 1024 * 1024) { "Free some storage to read the song." }
                 val digest = MessageDigest.getInstance("SHA-256")
                 requireNotNull(contentResolver.openInputStream(uri)) { "Couldn't read that file." }.use { source ->
                     input.outputStream().use { out ->
@@ -93,30 +92,36 @@ class DemucsAndroidForegroundService : Service() {
                         return@Thread
                     }
                 }
-                val duration = runCatching {
-                    val info = MediaMetadataRetriever()
-                    try {
-                        info.setDataSource(input.path)
-                        info.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-                    } finally { info.release() }
-                }.getOrNull()
                 val memory = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
                 val maxSeconds = if (memory.totalMem < 3L * 1024 * 1024 * 1024) 120 else 300
-                if (duration != null) check(duration <= maxSeconds * 1000L) {
-                    "On this device, choose a track up to ${maxSeconds / 60} minutes."
+                state = state.copy(progress = 3, message = "Decoding audio on this device…")
+                LocalAudio.decodeLocal(input, pcm, maxSeconds + 1)
+                check(!cancelled)
+                val seconds = WavEdit(pcm).use {
+                    check(it.frames <= maxSeconds.toLong() * it.rate) {
+                        "On this device, choose a track up to ${maxSeconds / 60} minutes."
+                    }
+                    check(it.frames >= it.rate / 10) { "Choose an audio clip at least 0.1 seconds long." }
+                    it.frames.toDouble() / it.rate
                 }
+                input.delete()
                 val model = File(filesDir, MODEL)
+                val needBytes = (seconds * 44100 * 2 * 4 * 4).toLong() + 16L * 1024 * 1024 +
+                    if (model.length() == 83994361L) 0L else 83994361L
+                check(filesDir.usableSpace > needBytes) {
+                    "Free ${(needBytes + 1048575L) / 1048576L} MB of storage to split this song."
+                }
                 if (model.length() != 83994361L) {
                     val tmp = File(filesDir, MODEL + ".part")
                     try {
-                        assets.open(MODEL).use { stream -> tmp.outputStream().use { stream.copyTo(it) } }
+                        assets.open(MODEL).use { stream -> tmp.outputStream().use { LocalAudio.copy(stream,it,83994361L) } }
                         check(tmp.length() == 83994361L && tmp.renameTo(model)) { "Model setup failed. Reinstall the complete APK." }
                     } finally { tmp.delete() }
                 }
                 check(!cancelled)
                 check(dir.mkdir())
                 state = state.copy(progress = 8, message = "Loading the offline AI model…")
-                demucsInference(input.path,"free-4s",arrayOf(model.path),dir.path)
+                demucsInference(pcm.path,"free-4s",arrayOf(model.path),dir.path)
                     ?: throw IOException("Couldn't split this audio. Try a mono or stereo song under five minutes.")
                 check(!cancelled)
                 val frames = stems.map { Wave(File(dir,"$it.wav")).use { wave -> wave.frames } }
@@ -127,21 +132,23 @@ class DemucsAndroidForegroundService : Service() {
                 result = "Four stems ready"
             } catch (e: Exception) {
                 result = if (cancelled) "Split cancelled" else e.message ?: "Couldn't process that file."
+            } catch (_: OutOfMemoryError) {
+                result = "Not enough memory to split this song. Try a shorter clip."
             } finally {
                 input.delete()
+                pcm.delete()
                 if (!saved) dir.deleteRecursively()
                 if (wake.isHeld) wake.release()
                 state = SplitState(progress = if (saved) 100 else 0, message = result,
                     revision = state.revision + if (saved) 1 else 0)
+                worker = null
                 active = null
                 stopSelf(startId)
             }
-        }.start()
+        }
+        worker = thread
+        thread.start()
         return START_NOT_STICKY
-    }
-    private fun extension(uri: Uri,label: String): String {
-        val suffix = label.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
-        return if (suffix in types) suffix else MimeTypeMap.getSingleton().getExtensionFromMimeType(contentResolver.getType(uri)) ?: "unknown"
     }
     override fun onDestroy() { if (active === this) cancelJob(); super.onDestroy() }
 }

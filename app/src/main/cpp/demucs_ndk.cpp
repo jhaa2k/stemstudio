@@ -237,44 +237,18 @@ Java_com_github_sevagh_demucs_1android_CaptureForegroundService_writeAudioFile(
 void updateInferenceProgress(JNIEnv *env, jobject thiz, const std::string &msg, float progress = -1) {
     __android_log_print(ANDROID_LOG_INFO, "Demucs.cpp", "%s", msg.c_str());
 
-    auto now = std::chrono::system_clock::now();
-    std::time_t now_time = std::chrono::system_clock::to_time_t(now);
-    std::stringstream ss;
-    ss << "[" << std::put_time(std::localtime(&now_time), "%H:%M:%S") << "] " << msg;
-
-    std::string timestampedMsg = ss.str();
-    jstring jMsg = env->NewStringUTF(timestampedMsg.c_str());
-
+    if (progress < 0) return;
     jclass clazz = env->GetObjectClass(thiz);
-    jmethodID methodId = env->GetMethodID(clazz, "inferenceProgressUpdate", "(FLjava/lang/String;)V");
-    env->CallVoidMethod(thiz, methodId, progress, jMsg);
-    env->DeleteLocalRef(jMsg);
+    if (!clazz) return;
+    jmethodID method = env->GetMethodID(clazz, "inferenceProgressUpdate", "(FLjava/lang/String;)V");
+    env->DeleteLocalRef(clazz);
+    if (!method) return;
+    jstring text = env->NewStringUTF(msg.c_str());
+    if (!text) return;
+    env->CallVoidMethod(thiz, method, progress, text);
+    env->DeleteLocalRef(text);
+    if (env->ExceptionCheck()) throw std::runtime_error("Progress callback failed");
 }
-
-class AndroidLogBuf : public std::streambuf {
-public:
-    AndroidLogBuf(JNIEnv* env, jobject thiz) : env_(env), thiz_(thiz) {}
-
-protected:
-    virtual int_type overflow(int_type c) override {
-        if (c != traits_type::eof()) {
-            if (c == '\n') {
-                if (!buf_.empty()) { // Only log if buffer is not empty
-                    updateInferenceProgress(env_, thiz_, buf_, -1); // Assuming -1 indicates logging
-                    buf_.clear();
-                }
-            } else {
-                buf_ += static_cast<char>(c);
-            }
-        }
-        return c;
-    }
-
-private:
-    JNIEnv* env_;
-    jobject thiz_;
-    std::string buf_;
-};
 
 class StopOperationException : public std::exception {
 public:
@@ -298,13 +272,6 @@ Java_com_github_sevagh_demucs_1android_DemucsAndroidForegroundService_demucsInfe
                                                               jstring jOutDir) {
     std::vector<std::string> written_paths;
 
-    AndroidLogBuf coutLogBuf(env, thiz);
-    AndroidLogBuf cerrLogBuf(env, thiz);
-
-    struct RestoreLogs {
-        std::streambuf *out, *err;
-        ~RestoreLogs() { std::cout.rdbuf(out); std::cerr.rdbuf(err); }
-    } restore{std::cout.rdbuf(&coutLogBuf), std::cerr.rdbuf(&cerrLogBuf)};
     try {
 
     // Convert jstring to std::string (for audioFilePath and modelName)
@@ -329,6 +296,7 @@ Java_com_github_sevagh_demucs_1android_DemucsAndroidForegroundService_demucsInfe
         const char *modelFilePath = env->GetStringUTFChars(jstr, nullptr);
         modelFilePathsStr.push_back(std::string(modelFilePath));
         env->ReleaseStringUTFChars(jstr, modelFilePath);
+        env->DeleteLocalRef(jstr);
     }
 
     if (shouldStop) return nullptr;
@@ -355,35 +323,22 @@ Java_com_github_sevagh_demucs_1android_DemucsAndroidForegroundService_demucsInfe
         return nullptr;
     }
 
-    // load model files into std::vector<char>
-    std::vector<std::vector<char>> models_data;
-    for (const auto &model_file: modelFilePathsStr) {
-        std::cout << "Loading Demucs model weights file: " << model_file
-                  << std::endl;
-        std::ifstream file(model_file, std::ios::binary);
-        if (!file) {
-            std::cerr << "Error: could not open model file " << model_file
-                      << std::endl;
-            return nullptr;
-        }
-        std::vector<char> model_data((std::istreambuf_iterator<char>(file)),
-                                     std::istreambuf_iterator<char>());
-        models_data.push_back(model_data);
+    // Read directly into a single pre-sized buffer; release encoded weights
+    // before inference allocates activations and output tensors.
+    std::vector<demucs_model> models;
+    models.reserve(modelFilePathsStr.size());
+    for (const auto &model_file : modelFilePathsStr) {
+        std::ifstream file(model_file, std::ios::binary | std::ios::ate);
+        if (!file) return nullptr;
+        const auto bytes = file.tellg();
+        if (bytes <= 0 || bytes > std::streamoff(100 * 1024 * 1024)) return nullptr;
+        std::vector<char> weights(static_cast<size_t>(bytes));
+        file.seekg(0);
+        if (!file.read(weights.data(), static_cast<std::streamsize>(bytes)) || shouldStop) return nullptr;
+        models.emplace_back();
+        if (!load_demucs_model(weights, &models.back())) return nullptr;
     }
-
-    std::vector<demucs_model> models; // No need to pre-size the vector
-
-    for (const auto &model_data: models_data) {
-        demucs_model model{};
-        auto ret = load_demucs_model(model_data, &model);
-        std::cout << "demucs_model_load returned " << (ret ? "true" : "false")
-                  << std::endl;
-        if (!ret) {
-            std::cerr << "Error loading model" << std::endl;
-            return nullptr;
-        }
-        models.emplace_back(std::move(model));
-    }
+    if (models.empty()) return nullptr;
 
     // hardcode for 4-source model only
     // free models
@@ -489,7 +444,10 @@ Java_com_github_sevagh_demucs_1android_DemucsAndroidForegroundService_demucsInfe
     jobjectArray ret = env->NewObjectArray(written_paths.size(),
                                            env->FindClass("java/lang/String"), nullptr);
     for (size_t i = 0; i < written_paths.size(); i++) {
-        env->SetObjectArrayElement(ret, i, env->NewStringUTF(written_paths[i].c_str()));
+        jstring path = env->NewStringUTF(written_paths[i].c_str());
+        if (!path) return nullptr;
+        env->SetObjectArrayElement(ret, i, path);
+        env->DeleteLocalRef(path);
     }
     return ret;
     } catch (const std::exception &e) {

@@ -5,7 +5,9 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
@@ -37,11 +39,14 @@ class MainActivity : Activity() {
     private val muted = BooleanArray(4)
     private var solo = -1
     private var vocalMix = false
+    private val waveforms = mutableListOf<StemWaveform>()
+    private var shownFrame = -1
     private var pickerUri: Uri? = null
     private var title = ""
     private lateinit var status: TextView
     private lateinit var source: TextView
     private lateinit var choose: Button
+    private lateinit var demo: Button
     private lateinit var start: Button
     private lateinit var cancel: Button
     private lateinit var progress: ProgressBar
@@ -50,7 +55,6 @@ class MainActivity : Activity() {
     private var timeline: SeekBar? = null
     private var clock: TextView? = null
     private var mixer: Playback? = null
-    private var dir: File? = null
     private var resultPath: String? = null
     private var scrubbing = false
     private var exporting = false
@@ -73,21 +77,27 @@ class MainActivity : Activity() {
             progress.visibility = if (state.working) View.VISIBLE else View.GONE
             progress.progress = state.progress
             choose.isEnabled = !state.working && !exporting
+            demo.isEnabled = choose.isEnabled
             start.isEnabled = choose.isEnabled && pickerUri != null
             cancel.visibility = if (state.working) View.VISIBLE else View.GONE
+            start.visibility = if (pickerUri != null && !state.working) View.VISIBLE else View.GONE
             if (!state.working && !exporting) loadResult()
             val play = mixer
             if (play != null && !scrubbing) {
                 timeline?.progress = play.position/441
-                clock?.text = "${time(play.position)}  /  ${time(play.frames)}"
-                transport?.text = if (play.playing) "Pause" else "Play mix"
+                showPosition(play.position, play.frames)
+                val buttonTitle = if (play.playing) "Pause" else if (remover) "Play" else "Play mix"
+                transport?.let { if (it.text.toString() != buttonTitle) it.text = buttonTitle }
+                transport?.isEnabled = !state.working
             }
             handler.postDelayed(this,180)
         }
     }
     private fun launchPicker() {
-        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*")
-            .addCategory(Intent.CATEGORY_OPENABLE), 1)
+        runCatching {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*")
+                .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_LOCAL_ONLY,true), 1)
+        }.onFailure { toast("No local file picker available.") }
     }
 
     private fun launchSave(type: String, file: String) {
@@ -111,8 +121,17 @@ class MainActivity : Activity() {
                 }
             }.getOrNull() ?: "Selected audio"
             source.text = title
-            start.isEnabled = !DemucsAndroidForegroundService.state.working
+            beginSplit()
         }
+    }
+
+    private fun beginSplit() {
+        if (DemucsAndroidForegroundService.state.working || exporting) return
+        val uri = pickerUri ?: return
+        mixer?.pause()
+        runCatching { startForegroundService(Intent(this,DemucsAndroidForegroundService::class.java).setData(uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).putExtra("title",title)) }
+            .onFailure { toast("Couldn't start the split. Try again.") }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -121,26 +140,30 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { setBackgroundColor(bg); isFillViewport = true }
         val body = column().apply { setPadding(dp(20),dp(24),dp(20),dp(26)) }
         scroll.addView(body); setContentView(scroll)
-        body.addView(label("STEMSTUDIO   /   OFFLINE",12,mint,true))
+        body.addView(button("‹  All tools") { finish() })
+        body.addView(label("STEMSTUDIO   /   OFFLINE",12,mint,true),margin(12))
         body.addView(label(if (remover) "Vocal Remover" else "4-track Splitter",32,ink,true),margin(10))
         body.addView(label(if (remover) "Separate vocals from a song and save an instrumental or vocal-only mix." else "Isolate the vocals, drums, bass and other instruments. Mix them at your own levels.",15,dim),margin(6))
         val input = panel()
-        body.addView(input,margin(22))
+        body.addView(input,margin(16))
         input.addView(label("01  /  AUDIO SOURCE",12,mint,true))
         source = label("Choose a song from your device",17,ink,true)
         input.addView(source,margin(10))
-        input.addView(label("MP3, WAV, FLAC, OGG or Opus · Up to 5 minutes",13,dim),margin(5))
-        choose = button("Browse files") { launchPicker() }
+        input.addView(label("MP3, WAV, AAC/M4A, FLAC, OGG or Opus",13,dim),margin(5))
+        choose = button("Browse my files",true) { launchPicker() }
         input.addView(choose,margin(12))
-        start = button(if (remover) "Separate vocals" else "Split into 4 tracks",true) {
-            pickerUri?.let { uri ->
-                mixer?.pause()
-                runCatching { startForegroundService(Intent(this,DemucsAndroidForegroundService::class.java).setData(uri)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).putExtra("title",title)) }
-                    .onFailure { toast("Couldn't start the split. Try again.") }
-            }
+        demo = button("Try a demo clip") {
+            runCatching { StudioDemo.file(this) }.onSuccess {
+                title = "StemStudio demo.wav"
+                pickerUri = Uri.fromFile(it)
+                source.text = title
+                beginSplit()
+            }.onFailure { toast("Couldn't prepare the demo clip.") }
         }
+        input.addView(demo)
+        start = button(if (remover) "Separate again" else "Split again") { beginSplit() }
         start.isEnabled = false
+        start.visibility = View.GONE
         input.addView(start)
         progress = ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply { max=100; visibility=View.GONE }
         input.addView(progress,margin(8))
@@ -150,7 +173,7 @@ class MainActivity : Activity() {
         input.addView(cancel)
         result = column()
         body.addView(result,margin(16))
-        body.addView(label("Audio never leaves this app for processing. Separation quality depends on the mix, and older phones may take longer.",13,dim),margin(16))
+        body.addView(label("Files stay on this device. Separation can take longer on older phones.",13,dim),margin(12))
         pickerUri = savedInstanceState?.getString("picker")?.let(Uri::parse)
         title = savedInstanceState?.getString("source").orEmpty()
         if (pickerUri != null) source.text = title
@@ -180,89 +203,209 @@ class MainActivity : Activity() {
         if (resultPath == key) return
         resultPath = key
         mixer?.pause()
+        mixer = null
+        timeline = null
+        clock = null
+        transport = null
+        waveforms.clear()
+        shownFrame = -1
         val folder = File(filesDir,key)
         val playback = runCatching { Playback(folder,stems) { runOnUiThread { toast("Couldn't play this mix.") } } }.getOrElse {
             result.removeAllViews()
             result.addView(label("Saved tracks are missing. Split the song again.",14,dim))
             return
         }
-        dir = folder
         mixer = playback
         gains.fill(100); muted.fill(false); solo = -1
-        if (remover) for (i in muted.indices) muted[i] = if (vocalMix) i != 0 else i == 0
-        applyMix()
+        if (remover) selectRemoverMode(false)
         result.removeAllViews()
         val panel = panel()
         result.addView(panel)
-        panel.addView(label("02  /  STEM MIXER",12,mint,true))
-        panel.addView(label(prefs.getString("title","Current mix") ?: "Current mix",20,ink,true),margin(8))
+        panel.addView(label(if (remover) "02  /  COMPARE TRACKS" else "02  /  STEM MIXER",12,mint,true))
+        panel.addView(label(prefs.getString("title","Last split").orEmpty().ifBlank { "Last split" },18,ink,true),margin(6))
+        val building = mutableListOf<Pair<StemWaveform,FloatArray>>()
+        val refresh = mutableListOf<() -> Unit>()
         if (remover) {
-            panel.addView(button(if (vocalMix) "Play instrumental instead" else "Switch to vocals only") {
-                vocalMix = !vocalMix; resultPath = null; loadResult()
-            },margin(8))
-            panel.addView(label(if (vocalMix) "Vocal-only mix" else "Instrumental mix",13,mint),margin(4))
+            val modes = row()
+            panel.addView(modes,margin(8))
+            val instrumental = button("Instrumental") { selectRemoverMode(false); refresh.forEach { it() } }
+            val vocals = button("Vocals") { selectRemoverMode(true); refresh.forEach { it() } }
+            modes.addView(instrumental,weight()); modes.addView(vocals,weight())
+            refresh += {
+                selectButton(instrumental,!vocalMix,"Instrumental"); selectButton(vocals,vocalMix,"Vocals only")
+                waveforms.getOrNull(0)?.alpha = if(vocalMix) .45f else 1f
+                waveforms.getOrNull(1)?.alpha = if(vocalMix) 1f else .45f
+            }
+            listOf("Instrumental" to floatArrayOf(0f,1f,1f,1f),"Vocals" to floatArrayOf(1f,0f,0f,0f)).forEachIndexed { i,(name,levels) ->
+                panel.addView(label(name,13,if(i==0) mint else colors[1],true),margin(6))
+                val wave = StemWaveform(if(i==0) mint else colors[1])
+                waveforms.add(wave)
+                building.add(wave to levels)
+                panel.addView(wave,LinearLayout.LayoutParams(-1,dp(28)))
+            }
+            refresh.last()()
         }
 
-        val time = label("0:00  /  ${time(playback.frames)}",13,dim)
-        clock = time
-        panel.addView(time,margin(8))
+        clock = label("0:00  /  ${time(playback.frames)}",13,dim)
+        panel.addView(clock,margin(6))
         timeline = SeekBar(this).apply {
             max = ((playback.frames+440)/441).coerceAtLeast(1)
+            minHeight=dp(48)
             contentDescription = "Playback position"
-            listen({ if (scrubbing) time.text = "${time(it*441)}  /  ${time(playback.frames)}" else playback.move(it*441) },
-                { scrubbing = true }, { playback.move(progress*441); scrubbing = false })
+            listen({ val frame = (it*441).coerceAtMost(playback.frames)
+                if (!scrubbing) playback.move(frame)
+                showPosition(frame, playback.frames)
+            }, { scrubbing = true }, { playback.move(progress*441); scrubbing = false })
         }
         panel.addView(timeline)
-        transport = button("Play mix",true) {
+        transport = button(if (remover) "Play" else "Play mix",true) {
+            if (DemucsAndroidForegroundService.state.working) return@button
             if (playback.playing) { playback.pause(); audio.abandonAudioFocusRequest(focus) }
             else if (audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) playback.play()
             else toast("Audio is busy in another app.")
         }
         panel.addView(transport)
-        val shortcuts = row()
-        panel.addView(shortcuts,margin(8))
-        val refresh = mutableListOf<() -> Unit>()
-        shortcuts.addView(button("All tracks") { muted.fill(false); solo = -1; applyMix(); refresh.forEach { it() } },weight())
-        shortcuts.addView(button("Karaoke") { muted.fill(false); muted[0]=true; solo=-1; applyMix(); refresh.forEach { it() } },weight())
-        stems.forEachIndexed { i, name ->
-            val track = panel(0xff243134.toInt())
-            panel.addView(track,margin(10))
+        if (!remover) {
+            val shortcuts = row()
+            panel.addView(shortcuts,margin(6))
+            shortcuts.addView(button("All tracks") { muted.fill(false); solo = -1; applyMix(); refresh.forEach { it() } },weight())
+            shortcuts.addView(button("Karaoke") { muted.fill(false); muted[0]=true; solo=-1; applyMix(); refresh.forEach { it() } },weight())
+        }
+        if (!remover) stems.forEachIndexed { i, name ->
+            val track = column().apply {
+                setPadding(dp(10),dp(6),dp(10),dp(6))
+                background = rounded(0xff243134.toInt(),13)
+            }
+            panel.addView(track,margin(8))
             val header = row()
             track.addView(header)
             val nameLabel = name.replaceFirstChar(Char::uppercase)
             header.addView(label(nameLabel,16,colors[i],true),weight())
-            val value = label("100%",13,dim)
-            header.addView(value)
-            track.addView(SeekBar(this).apply {
-                max=100; progress=100; contentDescription="$nameLabel volume"
-                progressTintList=ColorStateList.valueOf(colors[i]); thumbTintList=ColorStateList.valueOf(colors[i])
-                listen({ gains[i]=it; value.text="$it%"; applyMix() })
-            })
-            val switches = row()
-            track.addView(switches)
             val silent = button("Mute") { muted[i]=!muted[i]; applyMix(); refresh.forEach { it() } }
             val alone = button("Solo") { solo=if(solo==i) -1 else i; applyMix(); refresh.forEach { it() } }
-            switches.addView(silent,weight()); switches.addView(alone,weight())
+            header.addView(silent); header.addView(alone)
+            val wave = StemWaveform(colors[i])
+            waveforms.add(wave)
+            building.add(wave to FloatArray(stems.size) { if (it == i) 1f else 0f })
+            track.addView(wave,LinearLayout.LayoutParams(-1,dp(20)))
+            val level = row()
+            track.addView(level)
+            val value = label("100%",13,dim)
+            level.addView(SeekBar(this).apply {
+                max=100; progress=100; minHeight=dp(48); contentDescription="$nameLabel volume"
+                progressTintList=ColorStateList.valueOf(colors[i]); thumbTintList=ColorStateList.valueOf(colors[i])
+                listen({ gains[i]=it; value.text="$it%"; applyMix() })
+            },weight())
+            level.addView(value,LinearLayout.LayoutParams(dp(44),-2))
             refresh += {
-                silent.text=if(muted[i]) "Unmute" else "Mute"
-                alone.text=if(solo==i) "Clear solo" else "Solo"
-                silent.contentDescription="${silent.text} $nameLabel"
-                alone.contentDescription="${alone.text} $nameLabel"
+                selectButton(silent,muted[i],"${if (muted[i]) "Unmute" else "Mute"} $nameLabel")
+                selectButton(alone,solo==i,"${if (solo==i) "Clear solo" else "Solo"} $nameLabel")
+                wave.alpha=if (if(solo>=0) solo!=i else muted[i]) .45f else 1f
             }
             refresh.last()()
         }
-        panel.addView(button("Export audio") {
+        panel.addView(button("Save audio") {
             if (exporting || DemucsAndroidForegroundService.state.working) return@button
-            val choices = arrayOf("Current mix · WAV","All four stems · ZIP","Vocals · WAV","Drums · WAV","Bass · WAV","Other · WAV")
+            val choices = if (remover) arrayOf("Instrumental · WAV","Vocals · WAV")
+                else arrayOf("Current mix · WAV","All four stems · ZIP","Vocals · WAV","Drums · WAV","Bass · WAV","Other · WAV")
             AlertDialog.Builder(this).setTitle("Save to device").setItems(choices) { _, n ->
-                exportType=n; exportDir=folder; exportGains=currentGains(); exporting=true
-                when(n) {
-                    1 -> launchSave("application/zip","StemStudio-stems.zip")
-                    0 -> launchSave("audio/wav","StemStudio-mix.wav")
-                    else -> launchSave("audio/wav","${stems[n-2]}.wav")
+                exportDir=folder; exporting=true
+                if (remover) {
+                    exportType=if(n==0) 0 else 2
+                    exportGains=floatArrayOf(0f,1f,1f,1f)
+                    launchSave("audio/wav",if(n==0) "StemStudio-instrumental.wav" else "StemStudio-vocals.wav")
+                } else {
+                    exportType=n; exportGains=currentGains()
+                    when(n) {
+                        1 -> launchSave("application/zip","StemStudio-stems.zip")
+                        0 -> launchSave("audio/wav","StemStudio-mix.wav")
+                        else -> launchSave("audio/wav","${stems[n-2]}.wav")
+                    }
                 }
             }.show()
-        },margin(12))
+        },margin(8))
+        Thread {
+            runCatching {
+                StemMixer(folder, stems).use { stemMixer ->
+                    building.forEach { (wave, levels) ->
+                        val peaks = sampleWaveform(stemMixer, levels)
+                        runOnUiThread {
+                            if (!isDestroyed && mixer === playback) {
+                                wave.peaks=peaks
+                                wave.invalidate()
+                            }
+                        }
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun selectRemoverMode(vocals: Boolean) {
+        vocalMix = vocals
+        for (i in muted.indices) muted[i] = if(vocals) i != 0 else i == 0
+        applyMix()
+    }
+
+    private fun selectButton(button: Button, active: Boolean, description: String) {
+        button.isSelected = active
+        button.contentDescription=description
+        button.backgroundTintList=ColorStateList.valueOf(if(active) mint else 0xff304246.toInt())
+        button.setTextColor(if(active) bg else ink)
+    }
+
+    private fun showPosition(frame: Int, frames: Int) {
+        if (shownFrame == frame) return
+        shownFrame=frame
+        val message="${time(frame)}  /  ${time(frames)}"
+        clock?.let { if (it.text.toString() != message) it.text=message }
+        for (wave in waveforms) {
+            wave.played=frame.toFloat()/frames
+            wave.invalidate()
+        }
+    }
+
+    private fun sampleWaveform(mixer: StemMixer, levels: FloatArray): FloatArray {
+        val peaks=FloatArray(104)
+        val samples=FloatArray(BLOCK*2)
+        for (i in peaks.indices) {
+            // Take up to three short PCM windows per bar instead of reading the entire song.
+            val first=(mixer.frames.toLong()*i/peaks.size).toInt()
+            val end=(mixer.frames.toLong()*(i+1)/peaks.size).toInt().coerceAtLeast(first+1).coerceAtMost(mixer.frames)
+            for (j in 0..2) {
+                val start=first+(end-first)*j/3
+                val count=minOf(BLOCK,end-start)
+                if (count <= 0) continue
+                mixer.render(start,count,levels,samples)
+                for (k in 0 until count*2) peaks[i]=maxOf(peaks[i],kotlin.math.abs(samples[k]))
+            }
+        }
+        return peaks
+    }
+
+    private inner class StemWaveform(private val tint: Int) : View(this@MainActivity) {
+        private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
+        var peaks=FloatArray(0)
+        var played=0f
+        init { importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val mid=height/2f
+            paint.strokeWidth=resources.displayMetrics.density
+            paint.color=0xff476068.toInt()
+            canvas.drawLine(0f,mid,width.toFloat(),mid,paint)
+            if (peaks.isEmpty()) return
+            val dx=width.toFloat()/peaks.size
+            paint.strokeWidth=maxOf(1f,dx*.6f)
+            paint.strokeCap=Paint.Cap.ROUND
+            for (i in peaks.indices) {
+                val x=(i+.5f)*dx
+                val h=mid*.84f*kotlin.math.sqrt(peaks[i].coerceIn(0f,1f))
+                paint.color=if (x < width*played) mint else tint
+                paint.alpha=if(x < width*played) 255 else 148
+                canvas.drawLine(x,mid-h,x,mid+h,paint)
+            }
+        }
     }
     private fun currentGains() = FloatArray(4) {
         if ((solo >= 0 && solo != it) || (solo < 0 && muted[it])) 0f else gains[it]/100f

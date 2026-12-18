@@ -42,34 +42,46 @@ public final class StudioHome extends Activity {
         int screen = getResources().getDisplayMetrics().widthPixels;
         host.addView(page,new LinearLayout.LayoutParams(Math.min(screen,dp(680)),-2));
         page.setPadding(dp(18),dp(20),dp(18),dp(22));
-        page.addView(text("STEMSTUDIO  /  TOOLS",12,LILAC,true));
-        page.addView(text("Audio workspace",32,TEXT,true), gap(6));
-        page.addView(text("Nine offline tools, from quick edits to full stem separation.",15,MUTED,false),gap(4));
+        page.addView(text("STEMSTUDIO",12,LILAC,true));
+        page.addView(text("Audio tools",34,TEXT,true),gap(7));
+        page.addView(text("Pick a file. Edit it here. Save it to your phone.",15,MUTED,false),gap(4));
 
         LinearLayout hero=col();
         hero.setPadding(dp(16),dp(14),dp(16),dp(14));
         hero.setBackground(shape(VIOLET,20));
-        hero.addView(text("PRIVATE BY DESIGN",12,LILAC,true));
-        hero.addView(text("Your pocket audio studio",20,TEXT,true),gap(5));
-        hero.addView(text("Pick a file, edit it here, and save your result. No account, upload, or browser.",14,TEXT,false),gap(4));
+        hero.addView(text("SPLIT A SONG",12,LILAC,true));
+        hero.addView(text("Vocals · Drums · Bass · Other",22,TEXT,true),gap(6));
+        hero.addView(text("Separate and mix any of the four tracks on this device.",14,TEXT,false),gap(5));
         hero.addView(button("Split a song",LILAC,BG, () -> open(1)),gap(10));
         page.addView(hero,gap(16));
-        page.addView(text("EDIT & CREATE",12,LILAC,true),gap(20));
-        final boolean oneColumn = getResources().getConfiguration().fontScale > 1.35f
-                || getResources().getConfiguration().screenWidthDp < 340;
-        for(int i=0;i<NAMES.length;i++){
-            if(oneColumn||i==NAMES.length-1)page.addView(tile(i),gap(8));
-            else{
-                final LinearLayout row=new LinearLayout(this);
-                LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-1,1f);left.rightMargin=dp(8);
-                row.addView(tile(i),left);row.addView(tile(++i),new LinearLayout.LayoutParams(0,-1,1f));page.addView(row,gap(8));
-            }
-        }
+        page.addView(text("SEPARATE",12,LILAC,true),gap(20));
+        toolRow(page,0,1);
+        page.addView(text("EDIT",12,LILAC,true),gap(17));
+        toolRow(page,2,3);
+        toolRow(page,4,5);
+        page.addView(text("RECORD",12,LILAC,true),gap(17));
+        toolRow(page,6,7);
+        page.addView(tile(8),gap(9));
+        page.addView(text("On device • No uploads, login, or browser",13,MUTED,false),gap(16));
         setContentView(scroll);
     }
 
-    private static final String[] NAMES={"Vocal Remover","4-track Splitter","Pitch & Speed","Key & BPM","Audio Cutter","Audio Joiner","Voice Recorder","Karaoke","Tap Tempo"};
-    private static final String[] DETAILS={"Karaoke & isolated vocal mixes","Vocals, drums, bass and other","Change pitch or tempo independently","Estimate musical key and tempo","Trim a range and add fades","Arrange and combine multiple files","Record, play and export a WAV","Sing over a backing track and mix","Find tempo by tapping the beat"};
+    private static final String[] NAMES={"Vocal Remover","Splitter","Pitcher","Key & BPM","Cutter","Joiner","Recorder","Karaoke","Tap Tempo"};
+    private static final String[] DETAILS={"Instrumental or isolated vocals","Four stems and a mixer","Change key and tempo","Analyze up to ten tracks","Trim, remove, or fade a range","Reorder and combine audio","Record, trim, and add effects","Sing, edit, and mix","Find tempo by tapping the beat"};
+
+    private void toolRow(LinearLayout page,int first,int second) {
+        if (getResources().getConfiguration().fontScale > 1.35f || getResources().getConfiguration().screenWidthDp < 340) {
+            page.addView(tile(first),gap(8));
+            page.addView(tile(second),gap(8));
+            return;
+        }
+        LinearLayout row=new LinearLayout(this);
+        LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-1,1f);
+        left.rightMargin=dp(8);
+        row.addView(tile(first),left);
+        row.addView(tile(second),new LinearLayout.LayoutParams(0,-1,1f));
+        page.addView(row,gap(8));
+    }
 
     private LinearLayout tile(final int i) {
         LinearLayout c=col();c.setGravity(Gravity.CENTER_VERTICAL);c.setMinimumHeight(dp(88));

@@ -40,21 +40,30 @@ final class LocalAudio {
         byte[] buf=new byte[65536]; long size=0;
         for(int n;(n=in.read(buf))!=-1;){check();size+=n;if(size>max)throw new IOException("This file is too large.");out.write(buf,0,n);}
     }
-    static void decode(Context ctx,Uri uri,File dest)throws IOException {
+    static void decode(Context ctx,Uri uri,File dest)throws IOException { decode(ctx,uri,dest,0); }
+    static void decode(Context ctx,Uri uri,File dest,int maxSeconds)throws IOException {
         if(!"content".equals(uri.getScheme())&&!"file".equals(uri.getScheme()))throw new IOException("Choose a local audio file.");
         File raw=File.createTempFile("input-",".audio",ctx.getCacheDir());
         try {
             try(InputStream in=ctx.getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(raw)){
                 if(in==null)throw new IOException("Couldn't open this audio.");copy(in,out,MAX_BYTES);
             }
-            try(WavEdit ignored=new WavEdit(raw)){
-                try(InputStream in=new FileInputStream(raw);OutputStream out=new FileOutputStream(dest)){copy(in,out,MAX_BYTES);}
-                return;
-            }catch(IOException ignored){}
-            decodeFile(raw,dest);
+            decodeLocal(raw,dest,maxSeconds);
         }finally{raw.delete();}
     }
-    private static void decodeFile(File src,File dest)throws IOException {
+    static void decodeLocal(File raw,File dest,int maxSeconds)throws IOException {
+        WavEdit parsed=null;
+        try{parsed=new WavEdit(raw);}catch(IOException ignored){}
+        if(parsed!=null){
+            try(WavEdit wav=parsed; DataOutputStream out=new DataOutputStream(new BufferedOutputStream(new FileOutputStream(dest)))){
+                long frames=maxSeconds>0?Math.min(wav.frames,(long)wav.rate*maxSeconds):wav.frames;
+                WavEdit.header(out,frames,wav);wav.copy(out,0,frames,false);
+            }
+            return;
+        }
+        decodeFile(raw,dest,maxSeconds);
+    }
+    private static void decodeFile(File src,File dest,int maxSeconds)throws IOException {
         MediaExtractor ex=new MediaExtractor();
         MediaCodec codec=null;
         try(RandomAccessFile out=new RandomAccessFile(dest,"rw")){
@@ -65,6 +74,7 @@ final class LocalAudio {
             }
             if(track<0)throw new IOException("Couldn't find a supported audio track.");
             ex.selectTrack(track);MediaFormat format=ex.getTrackFormat(track);
+            format.setInteger(MediaFormat.KEY_PCM_ENCODING,AudioFormat.ENCODING_PCM_16BIT);
             codec=MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME));
             codec.configure(format,null,null,0);codec.start();
             out.setLength(0);out.seek(44);
@@ -91,16 +101,19 @@ final class LocalAudio {
                     if(bytes>0&&(rate!=r||ch!=c))throw new IOException("This file changes sample format mid-track.");
                     rate=r;ch=c;
                     int pcm=f.containsKey(MediaFormat.KEY_PCM_ENCODING)?f.getInteger(MediaFormat.KEY_PCM_ENCODING):AudioFormat.ENCODING_PCM_16BIT;
-                    if(pcm!=AudioFormat.ENCODING_PCM_16BIT||ch<1||ch>2)throw new IOException("Use mono or stereo audio.");
+                    if(pcm!=AudioFormat.ENCODING_PCM_16BIT||ch<1||ch>2||rate<8000||rate>192000)throw new IOException("Use mono or stereo audio.");
                 }else if(j>=0){
                     ByteBuffer b=codec.getOutputBuffer(j);
                     if(b!=null && info.size>0 && (info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0){
-                        if(bytes+info.size>MAX_BYTES)throw new IOException("Decoded audio is too large. Use a shorter file.");
-                        b.position(info.offset);b.limit(info.offset+info.size);
+                        long cap=maxSeconds>0?(long)maxSeconds*rate*ch*2:Long.MAX_VALUE;
+                        int keep=(int)Math.min(info.size, Math.max(0,cap-bytes));
+                        if(bytes+keep>MAX_BYTES)throw new IOException("Decoded audio is too large. Use a shorter file.");
+                        b.position(info.offset);b.limit(info.offset+keep);
                         while(b.hasRemaining()){int n=Math.min(buffer.length,b.remaining());b.get(buffer,0,n);out.write(buffer,0,n);}
-                        bytes+=info.size;last=android.os.SystemClock.elapsedRealtime();
+                        bytes+=keep;last=android.os.SystemClock.elapsedRealtime();
+                        if(bytes>=cap)done=true;
                     }
-                    done=(info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0;codec.releaseOutputBuffer(j,false);
+                    done=done||(info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0;codec.releaseOutputBuffer(j,false);
                 }
                 if(android.os.SystemClock.elapsedRealtime()-last>15000)throw new IOException("Audio decoder stopped responding.");
             }

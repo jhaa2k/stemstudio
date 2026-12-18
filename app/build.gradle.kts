@@ -13,9 +13,9 @@ android {
         applicationId = "com.jhaa2k.stemstudio.offline"
         minSdk = 26
         targetSdk = 34
-        ndk { abiFilters += "arm64-v8a" }
-        versionCode = 3
-        versionName = "0.3.0"
+        ndk { abiFilters += if (providers.gradleProperty("emulatorAbi").orNull == "true") "x86_64" else "arm64-v8a" }
+        versionCode = 4
+        versionName = "0.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild {
@@ -49,4 +49,7 @@ android {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.5.2")
+    androidTestImplementation("androidx.test:rules:1.5.0")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.2.0")
 }
