@@ -190,6 +190,7 @@ class MainActivity : Activity() {
         mixer = playback
         gains.fill(100); muted.fill(false); solo = -1
         if (remover) for (i in muted.indices) muted[i] = if (vocalMix) i != 0 else i == 0
+        applyMix()
         result.removeAllViews()
         val panel = panel()
         result.addView(panel)
