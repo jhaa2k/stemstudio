@@ -10,7 +10,7 @@ android {
     androidResources { noCompress += "bin" }
 
     defaultConfig {
-        applicationId = "com.jhaa2k.stemstudio"
+        applicationId = "com.jhaa2k.stemstudio.offline"
         minSdk = 26
         targetSdk = 34
         ndk { abiFilters += "arm64-v8a" }
