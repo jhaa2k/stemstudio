@@ -46,6 +46,7 @@ android {
         release {
             signingConfig = signingConfigs.findByName("owner") ?: if (preview) signingConfigs.getByName("debug") else null
             isMinifyEnabled = false // Keep verified native JNI class/method names for the preview.
+            isShrinkResources = false
         }
     }
     externalNativeBuild {

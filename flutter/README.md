@@ -4,21 +4,21 @@ Free, local-first music separation with a Flutter Material 3 workspace and the e
 
 ## What works
 
-- Pick one or several Android audio documents and queue songs in the workspace. The Android picker can expose Downloads and a user’s installed storage providers. Share audio from another app or start from the built-in demo.
+- Pick one or several Android audio documents and queue songs in the workspace. The picker exposes local Android documents, including Downloads; cloud-only documents may not be available. Share audio from another app or start from the built-in demo.
 - Bundled Demucs four-stem model (vocals, bass, drums, other), native foreground processing and progress/cancel. Open-source engine; no audio is uploaded by the app.
 - Sample-synchronized preview, seek, mute, solo, gain and vocal/instrumental shortcuts. One shared native audio stream keeps stems aligned.
 - Private local result history (up to ten splits), re-open/delete, and local quality rating. Deleting a private split does not delete copies already exported to Music or sent to another app.
 - Native Recorder, Karaoke, Pitcher, Cutter, Joiner, Key/BPM and Tap Tempo tools from the previous Android project. Process previews and exports shown by the UI are real native calls.
-- WAV, FLAC and M4A exports, ZIP/DAW packaging with WAV stems, and pitch-estimated monophonic MIDI where applicable. Android codec support varies. ZIP/DAW/MIDI use the Android file picker; audio can be published in Music through scoped storage on Android 10+; share destinations are chosen by the user.
+- WAV, FLAC, M4A and AAC exports, ZIP/DAW packaging with WAV stems, and pitch-estimated monophonic MIDI where applicable. Android codec support varies. ZIP/DAW/MIDI use the Android file picker; audio can be published in Music through scoped storage on Android 10+; share destinations are chosen by the user.
 - Dark/light/System theme, optional system dynamic color, English/Hindi core UI, reduced motion and accessible standard Flutter controls. Quick Settings shortcut, launcher shortcuts and a home-screen widget open the editor.
 
 ## Deliberate limits
 
 - **Preview:** ARM64 Android 8+, API 36 target in this build. The x86_64 variant is for CI only. No public store registration or F-Droid publication is implied.
 - No commercial quotas or daily caps; the bundled inference engine protects the device with an approximately two-minute input ceiling on low-RAM phones and five minutes otherwise, plus source/decoded-size and storage guardrails. Long sessions, process-kill checkpoints, and automatic restart after reboot are not supported. Foreground service supports background completion while Android keeps it alive. Import requires a source grant from Android.
-- Demucs is the only included AI model. No Spleeter/MDX/custom model import, cloud inference, cloud backup API, or unverified formats. Google Drive can still be chosen as an Android document/share provider that the user already has installed; the app does not sign into it.
+- Demucs is the only included AI model. No Spleeter/MDX/custom model import, cloud inference, cloud backup API, or unverified formats. Google Drive can be chosen as a share destination if the user already has it installed; the app does not sign into it.
 - No claim of perfectly lossless pitch or time stretching. MIDI is a monophonic estimate, not full instrument transcription. DAW archive is not AAF.
-- The retired FFmpegKit package is not linked. The build uses Android MediaCodec and bundled native DSP; it does not advertise MP3/Ogg/AAC export options the build cannot encode.
+- The retired FFmpegKit package is not linked. The build uses Android MediaCodec and bundled native DSP; it does not advertise MP3/Ogg export options the build cannot encode.
 - Temporary input and PCM intermediates are removed at end of inference. Final stems remain private until the user deletes them or they are aged out; copies saved outside the app follow Android/provider rules.
 
 ## Build locally
