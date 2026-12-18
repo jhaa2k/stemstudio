@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+ <uses-permission android:name="android.permission.WAKE_LOCK"/>
+ <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+ <application android:allowBackup="false" android:icon="@drawable/brand" android:label="StemStudio" android:theme="@style/AppTheme" android:supportsRtl="true">
+  <service android:name="com.github.sevagh.demucs_android.DemucsAndroidForegroundService" android:exported="false" android:foregroundServiceType="dataSync"/>
+  <activity android:name="com.github.sevagh.demucs_android.MainActivity" android:exported="false"/>
+  <activity android:name="com.github.sevagh.demucs_android.NativeTools" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
+  <activity android:name="com.github.sevagh.demucs_android.StudioHome" android:exported="true">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity>
+ </application>
+</manifest>
