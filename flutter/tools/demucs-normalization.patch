@@ -1,0 +1,36 @@
+--- a/demucs/model_apply.cpp
++++ b/demucs/model_apply.cpp
+@@ -64,25 +64,14 @@
+ {
+     std::cout << std::fixed << std::setprecision(20) << std::endl;
+ 
+-    // working copy to modify
+-    Eigen::MatrixXf full_audio = audio;
+-
+-    // first, normalize the audio to mean and std
+-    // ref = wav.mean(0)
+-    // wav = (wav - ref.mean()) / ref.std()
+-    // Calculate the overall mean and standard deviation
+-    // Compute the mean and standard deviation separately for each channel
+-    Eigen::VectorXf ref_mean_0 = full_audio.colwise().mean();
+-
+-    float ref_mean = ref_mean_0.mean();
+-    float ref_std = std::sqrt((ref_mean_0.array() - ref_mean).square().sum() /
+-                              (ref_mean_0.size() - 1));
+-
+-    // Normalize the audio
+-    Eigen::MatrixXf normalized_audio =
+-        (full_audio.array() - ref_mean) / ref_std;
+-
+-    full_audio = normalized_audio;
++    // Match Demucs' mono-reference normalization. Clamp the scale so silent
++    // or phase-cancelled stereo never divides by zero. Keep just one work copy.
++    const Eigen::VectorXf reference = audio.colwise().mean();
++    const float ref_mean = reference.mean();
++    const float ref_std = std::max(1.0e-6f,
++        std::sqrt((reference.array() - ref_mean).square().sum() /
++                  std::max<Eigen::Index>(1, reference.size() - 1)));
++    Eigen::MatrixXf full_audio = (audio.array() - ref_mean) / ref_std;
+ 
+     Eigen::Tensor3dXf waveform_outputs = shift_inference(model, full_audio, cb);
+ 

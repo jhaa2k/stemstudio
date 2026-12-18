@@ -1,0 +1,14 @@
+.dart_tool/
+.flutter-plugins-dependencies
+build/
+android/.gradle/
+android/local.properties
+android/key.properties
+*.jks
+*.keystore
+android/app/src/main/assets/*.bin
+android/app/src/main/assets/*.part
+android/app/src/main/cpp/demucs/
+android/app/src/main/cpp/eigen/
+android/app/src/main/cpp/libnyquist/
+android/app/src/main/cpp/resampler/

@@ -1,0 +1,95 @@
+name: Flutter Android preview
+on:
+  push:
+    branches: [flutter-android]
+    paths: ['flutter/**', '.github/workflows/flutter-android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: flutter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.5'
+          channel: stable
+          cache: true
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;26.1.10909125' 'cmake;3.22.1'
+      - run: bash tools/prepare-native.sh
+      - run: flutter pub get && flutter analyze --no-fatal-infos
+      - run: flutter test test
+      - name: Build ARM64 preview
+        env:
+          ORG_GRADLE_PROJECT_stemPreview: 'true'
+        run: flutter build apk --release --target-platform android-arm64
+      - name: Verify signed APK and offline manifest
+        run: |
+          set -euo pipefail
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$apk" | tee /tmp/stem-permissions
+          if grep -q android.permission.INTERNET /tmp/stem-permissions; then echo 'Preview must be offline.'; exit 1; fi
+          unzip -Z1 "$apk" > /tmp/stem-entries
+          grep -qx "lib/arm64-v8a/libdemucs_ndk.so" /tmp/stem-entries
+          grep -q "ggml-model-htdemucs-4s-f16.bin" /tmp/stem-entries
+          cp "$apk" build/StemStudio-Flutter-0.5.0-ARM64.apk
+          sha256sum build/StemStudio-Flutter-0.5.0-ARM64.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StemStudio-Flutter-0.5.0-ARM64-preview
+          path: flutter/build/StemStudio-Flutter-0.5.0-ARM64.apk
+          if-no-files-found: error
+
+  android11:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: flutter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.5'
+          channel: stable
+          cache: true
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;26.1.10909125' 'cmake;3.22.1'
+      - run: bash tools/prepare-native.sh && flutter pub get
+      - name: Allow Android emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ORG_GRADLE_PROJECT_stemEmulator: 'true'
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          working-directory: flutter
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: flutter test integration_test/offline_split_test.dart -d emulator-5554

@@ -1,0 +1,24 @@
+name: stemstudio
+description: Free offline music separation for Android.
+publish_to: none
+version: 0.5.0+5
+
+environment:
+  sdk: '>=3.9.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^2.6.1
+  dynamic_color: ^1.8.1
+  shared_preferences: ^2.5.4
+
+dev_dependencies:
+  integration_test:
+    sdk: flutter
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

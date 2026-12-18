@@ -1,0 +1,8 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="split" android:enabled="true" android:icon="@drawable/brand" android:shortcutShortLabel="@string/shortcut_split">
+        <intent android:action="com.jhaa2k.stemstudio.action.SPLIT" android:targetPackage="com.jhaa2k.stemstudio.flutter" android:targetClass="com.jhaa2k.stemstudio.flutter.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="recent" android:enabled="true" android:icon="@drawable/brand" android:shortcutShortLabel="@string/shortcut_recent">
+        <intent android:action="com.jhaa2k.stemstudio.action.RECENT" android:targetPackage="com.jhaa2k.stemstudio.flutter" android:targetClass="com.jhaa2k.stemstudio.flutter.MainActivity" />
+    </shortcut>
+</shortcuts>

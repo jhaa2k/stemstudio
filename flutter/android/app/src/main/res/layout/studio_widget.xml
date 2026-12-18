@@ -1,0 +1,8 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="horizontal" android:gravity="center" android:background="#231D3F" android:padding="8dp">
+    <Button android:id="@+id/widget_split" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1"
+        android:text="Split" android:textColor="#FFFFFF" />
+    <Button android:id="@+id/widget_recent" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1"
+        android:text="Recent" android:textColor="#FFFFFF" />
+</LinearLayout>

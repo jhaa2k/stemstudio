@@ -1,0 +1,12 @@
+<resources>
+    <style name="FlutterLaunchTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/studio_launch</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+    <style name="FlutterNormalTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#11111C</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

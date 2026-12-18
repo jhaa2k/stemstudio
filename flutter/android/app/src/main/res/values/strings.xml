@@ -1,0 +1,5 @@
+<resources>
+    <string name="shortcut_split">Split a song</string>
+    <string name="shortcut_recent">Recent files</string>
+    <string name="widget_name">StemStudio shortcuts</string>
+</resources>
